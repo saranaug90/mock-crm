@@ -1,29 +1,60 @@
 # mock-crm
 
-A mock enterprise CRM (customers, support tickets, and orders) exposed as a
-validated, tested FastAPI service, built as the foundation for an AI
-integration portfolio project.
+A mock enterprise CRM (customers, support tickets, and orders) exposed to AI
+agents through governed interfaces: a validated REST API, an LLM assistant that
+uses the API as tools, and an MCP server that offers the same tools to any
+MCP-compatible AI app.
 
 ## Why this exists
 
-This project exposes an enterprise system to AI agents, in stages. It currently
-provides a typed data layer and an HTTP API over it. An LLM triage pipeline turns
-free-text customer messages into prioritized tickets through this API, and a CRM
-assistant answers questions and makes changes by calling the API as tools. The
-next stage publishes those tools as an MCP server.
+Connecting AI agents to enterprise systems is an integration problem: agents
+need well-described operations, safe failure modes, and controls on what they
+may change. This project builds that path in stages, on a small CRM:
+
+1. A typed, validated data layer and an HTTP API over it.
+2. An LLM triage pipeline that turns free-text customer messages into
+   prioritized tickets through the API.
+3. A CRM assistant that answers questions and makes changes by calling the API
+   as tools, with human approval for every write.
+4. An MCP server that publishes the CRM's tools in a standard protocol, so any
+   MCP client can use them.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph Clients
+        MC["MCP clients<br/>(AI apps)"]
+        AS["CRM assistant<br/>(agent loop)"]
+        TP["Triage pipeline"]
+    end
+    MC -- "MCP over stdio" --> MS["MCP server"]
+    MS -- HTTP --> API["CRM REST API<br/>(FastAPI)"]
+    AS -- HTTP --> API
+    TP -- HTTP --> API
+    API --> SV["Services and<br/>validated data"]
+```
+
+**One entry point.** Every client, including the MCP server, reaches the CRM
+through the same REST API. Validation and business rules live behind that API,
+so they apply equally to every caller, and adding controls at the API
+(authentication, rate limits, an API gateway) covers every AI client at once.
 
 ## Features
 
 - Pydantic models with field constraints, normalization, and cross-field rules
   (for example, a closed ticket must have an assignee)
 - Strict validation: unknown fields are rejected, not silently dropped
-- Query functions shaped as LLM tools: typed inputs, documented behavior
 - Readable validation error messages, suitable for feeding back to an LLM
-- Fully type-checked (mypy), linted (ruff), and tested (pytest)
+- End-to-end API tests with isolated test data
 - REST API with correct status codes (201, 404, 422) and documented error responses
 - Business rules re-validated on every update; invalid changes never reach stored data
-- End-to-end API tests with isolated test data
 - CRM assistant with human approval for every write, a read-only mode, and an audit log
+- MCP server exposing the CRM's read operations as tools, with input schemas,
+  read-only annotations, and errors the model can act on
+- Fully type-checked (mypy), linted (ruff), and tested (pytest), including the
+  agent loop and the MCP server, with fakes in place of the model and the CRM
+- Readable validation error messages, suitable for feeding back to an LLM
 
 ## Project structure
 
@@ -34,15 +65,17 @@ src/mock_crm/
 ├── services.py       # Query functions
 ├── errors.py         # Validation error formatting
 ├── api.py            # FastAPI service: HTTP endpoints over the services
+├── mcp_server.py     # MCP server: the CRM's tools for any MCP client
 └── agent/            # CRM assistant
     ├── tools.py      # Tool inputs, CRM calls, and the tool registry
     ├── loop.py       # Agent loop: approvals, read-only mode, audit log
     └── chat.py       # Command-line chat
 tests/                # pytest suite
-├── test_models.py    # Pydantic models
-├── test_services.py  # Query functions
-├── test_api.py       # FastAPI service
-└── test_agent.py     # Agent loop and safety rules, with a fake model and a fake CRM
+├── test_models.py      # Pydantic models
+├── test_services.py    # Query functions
+├── test_api.py         # FastAPI service
+├── test_agent.py       # Agent loop and safety rules, with a fake model and a fake CRM
+└── test_mcp_server.py  # MCP server, through an in-process MCP client and a fake CRM
 scripts/
 ├── call_api.py       # Example client calls using httpx
 ├── triage_inbox.py   # LLM triage pipeline: messages → tickets via the API
@@ -68,11 +101,11 @@ uv run pytest      # run the tests
 uv run fastapi dev src/mock_crm/api.py
 ```
 
-For agent sessions, use `uv run fastapi run src/mock_crm/api.py` instead: `dev`
-mode reloads on file changes, which resets the in-memory data.
-
-
 Then open http://127.0.0.1:8000/docs for interactive documentation.
+
+For agent and MCP sessions, use `uv run fastapi run src/mock_crm/api.py --host 127.0.0.1`
+instead: `dev` mode reloads on file changes, which resets the in-memory data, and
+`--host 127.0.0.1` keeps the unauthenticated API reachable only from this computer.
 
 | Method | Path | Description |
 |---|---|---|
@@ -118,7 +151,6 @@ the API running:
 uv run python scripts/triage_inbox.py
 ```
 
-
 ## CRM assistant
 
 `src/mock_crm/agent/` is a command-line assistant for support staff: ask about
@@ -141,18 +173,9 @@ How it works:
    back to Claude.
 4. This repeats until Claude answers, with a limit on the number of steps.
 
-**Safety controls**
-
-- **Approval for every write:** a change is shown to the user and runs only if
-  they approve it. Reads run without approval.
-- **Read-only mode:** write tools are not offered to the model, and are refused
-  if requested anyway.
-- **Validated arguments:** invalid arguments (such as a customer ID where a
-  ticket ID is expected) are rejected before the CRM is called.
-- **Safe errors:** CRM errors are returned to the model so it can explain them,
-  without internal details.
-- **Audit log:** every tool call is recorded, with its arguments and whether it
-  was approved.
+Every write is shown to the user and runs only if they approve it, and a
+read-only mode stops write tools from being offered at all. The full list of
+controls is under [Governance and security](#governance-and-security).
 
 **Testing**
 
@@ -163,20 +186,78 @@ How it works:
 
 **Running it**
 
-Requires an Anthropic API key in `.env` and the API running in `run` mode
-(`dev` mode reloads on file changes, which resets the data):
+Requires an Anthropic API key in `.env` and the API running in `run` mode:
 
 ```
-uv run fastapi run src/mock_crm/api.py
+uv run fastapi run src/mock_crm/api.py --host 127.0.0.1
 uv run python -m mock_crm.agent.chat
 ```
 
+## MCP server
+
+`src/mock_crm/mcp_server.py` publishes the CRM's tools over the
+[Model Context Protocol](https://modelcontextprotocol.io), so any MCP client
+can discover them (`tools/list`) and call them (`tools/call`) without custom
+integration code. The server calls the same REST API as every other client
+and reuses the assistant's CRM calls, so the business rules are not duplicated.
+
+| Tool | Does | Annotations |
+|---|---|---|
+| `get_ticket` | Fetch one ticket by ID | read-only, idempotent |
+| `search_tickets` | Find ticket IDs by status and minimum priority | read-only, idempotent |
+| `get_customer` | Fetch one customer by ID | read-only, idempotent |
+
+**How it behaves**
+
+- **Input schemas from type hints:** each parameter's type, allowed values, and
+  description become the tool's JSON schema, so the model sees, for example,
+  that a ticket ID looks like `T-1` and a priority is 1–5.
+- **Validation before any HTTP call:** a malformed ID is rejected by the server
+  and never reaches the CRM.
+- **Errors the model can act on:** a CRM 404 comes back as a tool error with the
+  CRM's message; an unreachable CRM gets a clear "do not retry" message; an
+  unexpected failure is logged with its traceback, and the model receives only
+  a safe, generic message.
+- **Safe for stdio:** logs go to stderr, so they never corrupt the protocol
+  messages on stdout.
+
+**Testing:** pytest drives the server through an in-process MCP client, with a
+fake CRM, covering tool discovery, success, not-found, invalid input, and an
+unreachable CRM.
+
+**Running it**
+
+With the API running (as above), any MCP client can start the server as a
+child process over stdio with this command:
+
+```
+uv run python -m mock_crm.mcp_server
+```
+
+The CRM's address comes from the `CRM_URL` environment variable
+(default `http://127.0.0.1:8000`). Write tools are not yet exposed over MCP.
+
+## Governance and security
+
+The controls are layered, so no single layer has to be trusted on its own:
+
+| Layer | Control | Status |
+|---|---|---|
+| Data and API | Pydantic validation; business rules re-checked on every update | Done |
+| Tool inputs | Arguments validated against the tool's schema before the CRM is called | Done |
+| Tool offering | Write tools offered only when writes are enabled (least privilege) | Done (assistant) |
+| Approval | Every write shown to a person and run only if approved | Done (assistant) |
+| Errors | Internal details stay in logs; the model gets safe, actionable messages | Done |
+| Audit | Every tool call recorded with its arguments and whether it was approved | Done (assistant) |
+| Prompt injection | Tool results treated as data, never as instructions; tested | Done (assistant) |
+| Identity | API keys, then OAuth2 tokens on the API | Planned |
+| Gateway | An API gateway in front of the CRM for authentication, rate limiting, and logging | Planned |
 
 ## Design notes
 
 - **Layered design:** `services.py` holds the data logic with no knowledge of
   HTTP; `api.py` translates its results into HTTP status codes. The same
-  services can back other interfaces, such as an MCP server, unchanged.
+  services back every interface unchanged.
 - **Separate input models:** `TicketCreate` and `TicketUpdate` define what a
   caller may send. The server owns the ticket ID and initial status, and
   unknown fields are rejected.
@@ -185,12 +266,18 @@ uv run python -m mock_crm.agent.chat
   can never produce a ticket that breaks a business rule.
 - **Missing vs. empty:** an unknown customer returns 404, while a known
   customer with no orders returns an empty list.
-
+- **The MCP server calls the API, not the services:** keeping one entry point
+  means validation, business rules, and future gateway policies apply to AI
+  clients exactly as they do to any other caller.
 
 ## Roadmap
 
 - [x] Typed, validated data layer
 - [x] Async FastAPI service exposing the CRM
 - [x] LLM triage pipeline: free-text messages become prioritized tickets via the API
-- [x] LLM tool calling against the service
-- [ ] MCP server wrapping the CRM
+- [x] LLM tool calling against the service, with approvals, read-only mode, and an audit log
+- [x] MCP server wrapping the CRM (read tools)
+- [ ] MCP write tool, off unless explicitly enabled
+- [ ] Connect the MCP server to a desktop AI app, with a recorded demo
+- [ ] Authentication (API keys, then OAuth2) and an API gateway in front of the CRM
+- [ ] The same agent running on AWS Bedrock
