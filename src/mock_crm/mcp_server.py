@@ -15,14 +15,20 @@ from mock_crm.agent.tools import (
     GetCustomerInput,
     GetTicketInput,
     SearchTicketsInput,
+    UpdateTicketInput,
     run_get_customer,
     run_get_ticket,
     run_search_tickets,
+    run_update_ticket,
 )
+
+# --- 1. Setup ---
 
 logger = logging.getLogger(__name__)
 
 CRM_URL = os.environ.get("CRM_URL", "http://127.0.0.1:8000")
+
+ALLOW_WRITES = os.environ.get("CRM_ALLOW_WRITES") == "1"
 
 READ_ONLY = ToolAnnotations(
     read_only_hint=True,
@@ -31,10 +37,7 @@ READ_ONLY = ToolAnnotations(
     open_world_hint=False,
 )
 
-server = MCPServer(
-    "mock-crm",
-    instructions="Tools for a support team's CRM. Ticket IDs look like T-1; customer IDs look like C-1.",
-)
+# --- 2. Talking to the CRM ---
 
 
 def crm_client() -> httpx.AsyncClient:
@@ -70,6 +73,8 @@ async def call_crm(
         raise ToolError("Unexpected server error. Do not retry.") from None
 
 
+# --- 3. Tools ---
+
 TicketId = Annotated[
     str, Field(pattern=r"^T-\d+$", description="Ticket ID, for example 'T-1'")
 ]
@@ -79,26 +84,10 @@ CustomerId = Annotated[
 Status = Literal["open", "closed", "pending"]
 
 
-@server.tool(
-    name="get_ticket",
-    description=(
-        "Fetch one support ticket by ID. Returns its customer, status, priority "
-        "(1 = low, 5 = urgent) and assignee. Use when the user names a specific ticket."
-    ),
-    annotations=READ_ONLY,
-)
 async def get_ticket(ticket_id: TicketId) -> dict[str, Any]:
     return await call_crm(run_get_ticket, GetTicketInput(ticket_id=ticket_id))
 
 
-@server.tool(
-    name="search_tickets",
-    description=(
-        "Find ticket IDs by status and/or minimum priority. Returns a list of IDs only; "
-        "use get_ticket for details."
-    ),
-    annotations=READ_ONLY,
-)
 async def search_tickets(
     status: Annotated[
         Status | None, Field(description="Only tickets with this status")
@@ -117,21 +106,83 @@ async def search_tickets(
     )
 
 
-@server.tool(
-    name="get_customer",
-    description=(
-        "Fetch Customer detail by ID. Returns customer name, email and tier. "
-        "Use this when the user asks about a specific customer's account details."
-    ),
-    annotations=READ_ONLY,
-)
 async def get_customer(customer_id: CustomerId) -> dict[str, Any]:
     return await call_crm(run_get_customer, GetCustomerInput(customer_id=customer_id))
+
+
+async def update_ticket(
+    ticket_id: TicketId,
+    status: Annotated[
+        Status | None, Field(description="New status, if changing it")
+    ] = None,
+    assignee: Annotated[
+        str | None, Field(description="Person to assign, if changing it")
+    ] = None,
+) -> dict[str, Any]:
+    return await call_crm(
+        run_update_ticket,
+        UpdateTicketInput(ticket_id=ticket_id, status=status, assignee=assignee),
+    )
+
+
+def build_server(*, allow_writes: bool) -> MCPServer:
+    """Create the MCP server and its tools. update_ticket is added only if allow_writes is True."""
+    server = MCPServer(
+        "mock-crm",
+        instructions="Tools for a support team's CRM. Ticket IDs look like T-1; customer IDs look like C-1.",
+    )
+    server.add_tool(
+        get_ticket,
+        name="get_ticket",
+        description=(
+            "Fetch one support ticket by ID. Returns its customer, status, priority "
+            "(1 = low, 5 = urgent) and assignee. Use when the user names a specific ticket."
+        ),
+        annotations=READ_ONLY,
+    )
+    server.add_tool(
+        search_tickets,
+        name="search_tickets",
+        description=(
+            "Find ticket IDs by status and/or minimum priority. Returns a list of IDs only; "
+            "use get_ticket for details."
+        ),
+        annotations=READ_ONLY,
+    )
+    server.add_tool(
+        get_customer,
+        name="get_customer",
+        description=(
+            "Fetch one customer by ID. Returns customer name, email and tier. "
+            "Use this when the user asks about a specific customer's account details."
+        ),
+        annotations=READ_ONLY,
+    )
+    if allow_writes:
+        server.add_tool(
+            update_ticket,
+            name="update_ticket",
+            description=(
+                "Change a ticket's status and/or assignee. Only the fields you give are changed. "
+                "Returns the updated ticket. Use only when the user clearly asks for the change."
+            ),
+        )
+    return server
+
+
+server = build_server(allow_writes=ALLOW_WRITES)
+
+# --- 4. Start ---
 
 
 def main() -> None:
     """Run the server over stdio, for an AI app on this computer."""
     logging.basicConfig(level=logging.INFO)
+    logger.info(
+        "mock-crm MCP server starting (CRM at %s, writes %s)",
+        CRM_URL,
+        "ENABLED" if ALLOW_WRITES else "disabled",
+    )
     server.run()
 
 

@@ -1,6 +1,7 @@
 """Tests for the MCP server, using the in-process client and a fake CRM."""
 
 import asyncio
+import json
 from typing import Any
 
 import httpx
@@ -21,7 +22,7 @@ CUSTOMER = {
     "name": "Acme Corp",
     "email": "ops@acme.example",
     "tier": "gold",
-}  # match your API's fields
+}
 
 
 class FakeCRM:
@@ -33,6 +34,9 @@ class FakeCRM:
     def handle(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
         path = request.url.path
+        if request.method == "PATCH" and path == "/tickets/T-1":
+            changes = json.loads(request.content)  # the body the server sent, as a dict
+            return httpx.Response(200, json={**TICKET, **changes})
         if path == "/tickets/T-500":
             raise httpx.ConnectError(
                 "connection refused", request=request
@@ -59,18 +63,22 @@ def fake_crm(monkeypatch: pytest.MonkeyPatch) -> FakeCRM:
     return crm
 
 
-async def list_tools() -> Any:
-    async with Client(mcp_server.server) as client:
+READ_ONLY_SERVER = mcp_server.build_server(allow_writes=False)
+WRITE_SERVER = mcp_server.build_server(allow_writes=True)
+
+
+async def list_tools(server=mcp_server.server) -> Any:
+    async with Client(server) as client:
         return await client.list_tools()
 
 
-async def call(name: str, args: dict[str, Any]) -> Any:
-    async with Client(mcp_server.server) as client:
+async def call(name: str, args: dict[str, Any], server=mcp_server.server) -> Any:
+    async with Client(server) as client:
         return await client.call_tool(name, args)
 
 
 def test_lists_read_only_tools(fake_crm: FakeCRM) -> None:
-    tools = {t.name: t for t in asyncio.run(list_tools()).tools}
+    tools = {t.name: t for t in asyncio.run(list_tools(READ_ONLY_SERVER)).tools}
     assert set(tools) == {"get_ticket", "search_tickets", "get_customer"}
     assert tools["get_ticket"].annotations.read_only_hint is True
 
@@ -113,3 +121,25 @@ def test_crm_unreachable_gives_a_clear_error(fake_crm: FakeCRM) -> None:
 def test_real_crm_client_uses_crm_url() -> None:
     client = mcp_server.crm_client()
     assert str(client.base_url).startswith(mcp_server.CRM_URL)
+
+
+def test_write_tool_hidden_when_writes_off() -> None:
+    names = {t.name for t in asyncio.run(list_tools(READ_ONLY_SERVER)).tools}
+    assert "update_ticket" not in names
+
+
+def test_write_tool_listed_when_writes_on() -> None:
+    names = {t.name for t in asyncio.run(list_tools(WRITE_SERVER)).tools}
+    assert "update_ticket" in names
+
+
+def test_update_ticket_sends_only_the_change(fake_crm: FakeCRM) -> None:
+    result = asyncio.run(
+        call("update_ticket", {"ticket_id": "T-1", "assignee": "Saranya"}, WRITE_SERVER)
+    )
+    assert result.is_error is False
+    assert result.structured_content["assignee"] == "Saranya"
+    assert len(fake_crm.requests) == 1
+    request = fake_crm.requests[0]
+    assert request.method == "PATCH"
+    assert json.loads(request.content) == {"assignee": "Saranya"}
