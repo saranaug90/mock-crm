@@ -54,7 +54,6 @@ so they apply equally to every caller, and adding controls at the API
   read-only annotations, and errors the model can act on
 - Fully type-checked (mypy), linted (ruff), and tested (pytest), including the
   agent loop and the MCP server, with fakes in place of the model and the CRM
-- Readable validation error messages, suitable for feeding back to an LLM
 
 ## Project structure
 
