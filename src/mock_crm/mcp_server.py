@@ -37,8 +37,14 @@ READ_ONLY = ToolAnnotations(
     open_world_hint=False,
 )
 
-# --- 2. Talking to the CRM ---
+UPDATE = ToolAnnotations(
+    read_only_hint=False,
+    destructive_hint=True,
+    idempotent_hint=True,
+    open_world_hint=False,
+)
 
+# --- 2. Talking to the CRM ---
 
 def crm_client() -> httpx.AsyncClient:
     return httpx.AsyncClient(base_url=CRM_URL, timeout=5.0)
@@ -72,7 +78,6 @@ async def call_crm(
         logger.exception("Unexpected error calling the CRM")
         raise ToolError("Unexpected server error. Do not retry.") from None
 
-
 # --- 3. Tools ---
 
 TicketId = Annotated[
@@ -105,25 +110,18 @@ async def search_tickets(
         run_search_tickets, SearchTicketsInput(status=status, min_priority=min_priority)
     )
 
-
 async def get_customer(customer_id: CustomerId) -> dict[str, Any]:
     return await call_crm(run_get_customer, GetCustomerInput(customer_id=customer_id))
 
-
 async def update_ticket(
     ticket_id: TicketId,
-    status: Annotated[
-        Status | None, Field(description="New status, if changing it")
-    ] = None,
-    assignee: Annotated[
-        str | None, Field(description="Person to assign, if changing it")
-    ] = None,
+    status: Annotated[Status | None, Field(description="New status, if changing it")] = None,
+    assignee: Annotated[str | None, Field(description="Person to assign, if changing it")] = None,
 ) -> dict[str, Any]:
+    logger.info("WRITE update_ticket %s status=%s assignee=%s", ticket_id, status, assignee)
     return await call_crm(
-        run_update_ticket,
-        UpdateTicketInput(ticket_id=ticket_id, status=status, assignee=assignee),
+        run_update_ticket, UpdateTicketInput(ticket_id=ticket_id, status=status, assignee=assignee)
     )
-
 
 def build_server(*, allow_writes: bool) -> MCPServer:
     """Create the MCP server and its tools. update_ticket is added only if allow_writes is True."""
@@ -166,6 +164,7 @@ def build_server(*, allow_writes: bool) -> MCPServer:
                 "Change a ticket's status and/or assignee. Only the fields you give are changed. "
                 "Returns the updated ticket. Use only when the user clearly asks for the change."
             ),
+            annotations=UPDATE,
         )
     return server
 
@@ -174,16 +173,12 @@ server = build_server(allow_writes=ALLOW_WRITES)
 
 # --- 4. Start ---
 
-
 def main() -> None:
     """Run the server over stdio, for an AI app on this computer."""
     logging.basicConfig(level=logging.INFO)
-    logger.info(
-        "mock-crm MCP server starting (CRM at %s, writes %s)",
-        CRM_URL,
-        "ENABLED" if ALLOW_WRITES else "disabled",
-    )
+    logger.info("mock-crm MCP server starting (CRM at %s, writes %s)", CRM_URL, "ENABLED" if ALLOW_WRITES else "disabled")
     server.run()
+
 
 
 if __name__ == "__main__":

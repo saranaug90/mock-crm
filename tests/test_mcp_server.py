@@ -129,8 +129,10 @@ def test_write_tool_hidden_when_writes_off() -> None:
 
 
 def test_write_tool_listed_when_writes_on() -> None:
-    names = {t.name for t in asyncio.run(list_tools(WRITE_SERVER)).tools}
-    assert "update_ticket" in names
+    tools = {t.name:t for t in asyncio.run(list_tools(WRITE_SERVER)).tools}
+    assert "update_ticket" in tools
+    assert tools["update_ticket"].annotations.read_only_hint is False
+    assert tools["update_ticket"].annotations.destructive_hint is True
 
 
 def test_update_ticket_sends_only_the_change(fake_crm: FakeCRM) -> None:
