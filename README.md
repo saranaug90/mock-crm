@@ -3,7 +3,15 @@
 A mock enterprise CRM (customers, support tickets, and orders) exposed to AI
 agents through governed interfaces: a validated REST API, an LLM assistant that
 uses the API as tools, and an MCP server that offers the same tools to any
-MCP-compatible AI app.
+MCP-compatible AI app, including Claude Desktop.
+
+## Demo
+
+A short walkthrough: Claude Desktop answering questions through the MCP
+server, asking for approval before a change, and the CRM refusing a change
+that breaks a business rule.
+
+VIDEO_LINK_HERE
 
 ## Why this exists
 
@@ -17,14 +25,14 @@ may change. This project builds that path in stages, on a small CRM:
 3. A CRM assistant that answers questions and makes changes by calling the API
    as tools, with human approval for every write.
 4. An MCP server that publishes the CRM's tools in a standard protocol, so any
-   MCP client can use them.
+   MCP client can use them: Claude Desktop, or the assistant itself.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
     subgraph Clients
-        MC["MCP clients<br/>(AI apps)"]
+        MC["MCP clients<br/>(Claude Desktop,<br/>assistant over MCP)"]
         AS["CRM assistant<br/>(agent loop)"]
         TP["Triage pipeline"]
     end
@@ -50,8 +58,11 @@ so they apply equally to every caller, and adding controls at the API
 - REST API with correct status codes (201, 404, 422) and documented error responses
 - Business rules re-validated on every update; invalid changes never reach stored data
 - CRM assistant with human approval for every write, a read-only mode, and an audit log
-- MCP server exposing the CRM's read operations as tools, with input schemas,
-  read-only annotations, and errors the model can act on
+- MCP server exposing the CRM as tools, with input schemas, behaviour
+  annotations, and errors the model can act on; the write tool exists only
+  when writes are explicitly enabled
+- Connected to Claude Desktop, and to a command-line assistant that discovers
+  its tools from the MCP server and asks for approval before any change
 - Fully type-checked (mypy), linted (ruff), and tested (pytest), including the
   agent loop and the MCP server, with fakes in place of the model and the CRM
 
@@ -68,7 +79,8 @@ src/mock_crm/
 └── agent/            # CRM assistant
     ├── tools.py      # Tool inputs, CRM calls, and the tool registry
     ├── loop.py       # Agent loop: approvals, read-only mode, audit log
-    └── chat.py       # Command-line chat
+    ├── chat.py       # Command-line chat
+    └── mcp_agent.py  # The assistant over MCP: tools from the MCP server
 tests/                # pytest suite
 ├── test_models.py      # Pydantic models
 ├── test_services.py    # Query functions
@@ -205,8 +217,14 @@ and reuses the assistant's CRM calls, so the business rules are not duplicated.
 | `get_ticket` | Fetch one ticket by ID | read-only, idempotent |
 | `search_tickets` | Find ticket IDs by status and minimum priority | read-only, idempotent |
 | `get_customer` | Fetch one customer by ID | read-only, idempotent |
+| `update_ticket` | Change a ticket's status and/or assignee (only with `CRM_ALLOW_WRITES=1`) | destructive, idempotent |
 
 **How it behaves**
+
+- **Writes off by default:** `update_ticket` is registered only when the
+  environment variable `CRM_ALLOW_WRITES` is exactly `1`. Otherwise the tool
+  doesn't exist, so a model can't call it. The server logs which mode it
+  started in.
 
 - **Input schemas from type hints:** each parameter's type, allowed values, and
   description become the tool's JSON schema, so the model sees, for example,
@@ -221,8 +239,10 @@ and reuses the assistant's CRM calls, so the business rules are not duplicated.
   messages on stdout.
 
 **Testing:** pytest drives the server through an in-process MCP client, with a
-fake CRM, covering tool discovery, success, not-found, invalid input, and an
-unreachable CRM.
+fake CRM, covering tool discovery, success, not-found, invalid input, an
+unreachable CRM, and both modes: the write tool hidden when writes are off,
+and sending only the requested change when they're on. The server is built by
+`build_server(allow_writes=...)`, so one test run checks both.
 
 **Running it**
 
@@ -234,7 +254,56 @@ uv run python -m mock_crm.mcp_server
 ```
 
 The CRM's address comes from the `CRM_URL` environment variable
-(default `http://127.0.0.1:8000`). Write tools are not yet exposed over MCP.
+(default `http://127.0.0.1:8000`).
+
+**Connecting Claude Desktop:** add the server to `claude_desktop_config.json`
+(Settings → Desktop app → Developer → Edit Config), at the top level of the file,
+then quit Claude Desktop fully and start it again:
+
+```json
+"mcpServers": {
+  "mock-crm": {
+    "command": "C:\\path\\to\\mock-crm\\.venv\\Scripts\\python.exe",
+    "args": ["-m", "mock_crm.mcp_server"]
+  }
+}
+```
+
+Add `"env": { "CRM_ALLOW_WRITES": "1" }` to the entry to enable the write tool.
+Claude Desktop then asks for approval before each change. The server's log
+(including the mode it started in) is in Claude Desktop's logs folder, as
+`mcp-server-mock-crm.log`.
+
+### The assistant over MCP
+
+`src/mock_crm/agent/mcp_agent.py` is the CRM assistant rebuilt as an MCP
+client. It contains no CRM code: it starts the MCP server, discovers the tools
+with `list_tools`, and runs them with `call_tool`. Adding a tool to the server
+needs no change to the assistant.
+
+Approval is decided from each tool's annotations: a tool runs without asking
+only if the server marks it read-only. Anything else, including a tool with no
+annotations, is treated as a write and shown to the user for approval first.
+
+```
+uv run python -m mock_crm.agent.mcp_agent          # read-only
+$env:CRM_ALLOW_WRITES = "1"                          # PowerShell: enable writes
+uv run python -m mock_crm.agent.mcp_agent          # asks before each change
+```
+
+### What testing with a real model showed
+
+- **The approval prompt caught an unrequested change.** Asked only to assign a
+  ticket, the model also tried to close it, carrying over an earlier request.
+  The approval prompt showed the arguments, and the change was declined. Tool
+  descriptions guide a model; they don't control it.
+- **Business rules hold even after approval.** An approved request to close an
+  unassigned ticket was refused by the CRM (422). The model received the CRM's
+  reason as a tool error, explained it, and suggested assigning the ticket first.
+- **A tool-design gap.** Asked for a customer's open tickets, the model fetched
+  only some of them, because ticket search returns IDs without customers. No
+  code failed; the fix is a better tool (a customer filter), which is on the
+  roadmap.
 
 ## Governance and security
 
@@ -244,8 +313,8 @@ The controls are layered, so no single layer has to be trusted on its own:
 |---|---|---|
 | Data and API | Pydantic validation; business rules re-checked on every update | Done |
 | Tool inputs | Arguments validated against the tool's schema before the CRM is called | Done |
-| Tool offering | Write tools offered only when writes are enabled (least privilege) | Done (assistant) |
-| Approval | Every write shown to a person and run only if approved | Done (assistant) |
+| Tool offering | Write tools offered only when writes are enabled (least privilege); off by default | Done (assistant, MCP server) |
+| Approval | Every write shown to a person and run only if approved; tools not marked read-only count as writes | Done (assistant, assistant over MCP, Claude Desktop) |
 | Errors | Internal details stay in logs; the model gets safe, actionable messages | Done |
 | Audit | Every tool call recorded with its arguments and whether it was approved | Done (assistant) |
 | Prompt injection | Tool results treated as data, never as instructions; tested | Done (assistant) |
@@ -268,6 +337,11 @@ The controls are layered, so no single layer has to be trusted on its own:
 - **The MCP server calls the API, not the services:** keeping one entry point
   means validation, business rules, and future gateway policies apply to AI
   clients exactly as they do to any other caller.
+- **Deny by default:** writes are enabled only by an exact setting
+  (`CRM_ALLOW_WRITES=1`), and an unlabelled tool is treated as a write. A
+  missing or mistyped setting fails safe.
+- **One server, any client:** the same MCP server, unchanged, serves Claude
+  Desktop and the assistant over MCP.
 
 ## Roadmap
 
@@ -276,7 +350,9 @@ The controls are layered, so no single layer has to be trusted on its own:
 - [x] LLM triage pipeline: free-text messages become prioritized tickets via the API
 - [x] LLM tool calling against the service, with approvals, read-only mode, and an audit log
 - [x] MCP server wrapping the CRM (read tools)
-- [ ] MCP write tool, off unless explicitly enabled
-- [ ] Connect the MCP server to a desktop AI app, with a recorded demo
+- [x] MCP write tool, off unless explicitly enabled
+- [x] Connect the MCP server to a desktop AI app, with a recorded demo
+- [x] The assistant as an MCP client, with approval decided by tool annotations
+- [ ] A customer filter for ticket search (a gap found in testing)
 - [ ] Authentication (API keys, then OAuth2) and an API gateway in front of the CRM
 - [ ] The same agent running on AWS Bedrock
