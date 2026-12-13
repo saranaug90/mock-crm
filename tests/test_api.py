@@ -9,7 +9,7 @@ from mock_crm.api import app
 from mock_crm.data import TICKETS
 from mock_crm.models import Ticket
 
-client = TestClient(app)
+client = TestClient(app, headers={"X-API-Key": "test-key"})
 
 
 @pytest.fixture(autouse=True)
@@ -19,6 +19,10 @@ def reset_tickets() -> Iterator[None]:
     yield
     TICKETS[:] = original
 
+@pytest.fixture(autouse=True)
+def api_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Give the CRM a known API key for every test."""
+    monkeypatch.setenv("CRM_API_KEY", "test-key")
 
 def test_health() -> None:
     response = client.get("/health")
@@ -114,3 +118,17 @@ def test_read_customer_orders_with_no_orders_returns_empty_list() -> None:
 def test_open_ticket_for_unknown_customer_returns_404() -> None:
     response = client.post("/tickets", json={"customer": "C-99", "priority": "1"})
     assert response.status_code == 404
+
+def test_request_witout_key_is_rejected() -> None:
+    response = TestClient(app).get("/tickets/T-1")          # a client with no key
+    assert response.status_code == 401
+
+def test_request_with_wrong_key_is_rejected() -> None:
+    response = TestClient(app, headers={"X-API-KEY":"wrong"}).get("/tickets/T-1")
+    assert response.status_code == 401
+
+def test_crm_without_configured_key_refuses_everyone(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("CRM_API_KEY")
+    response = client.get("/tickets/T-1")                   # even with a key
+    assert response.status_code == 503
+  

@@ -1,6 +1,10 @@
 """HTTP API for the Mock CRM."""
+import os
+import secrets
 
-from fastapi import FastAPI, HTTPException
+
+from fastapi import Depends, FastAPI, HTTPException, Security
+from fastapi.security import APIKeyHeader
 from pydantic import ValidationError
 
 from mock_crm.errors import format_errors
@@ -25,10 +29,24 @@ from mock_crm.services import (
     update_ticket,
 )
 
-app = FastAPI(
-    title="Mock CRM", description="A Mock Enterprise CRM for AI Integration practice."
-)
+api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 
+
+def require_api_key(api_key: str | None = Security(api_key_header)) -> None:
+    """Reject the request unless it carries the CRM's API key."""
+    expected = os.environ.get("CRM_API_KEY")
+    if not expected:
+        raise HTTPException(status_code=503, detail="The CRM has no API key configured")
+    if api_key is None or not secrets.compare_digest(api_key, expected):
+        raise HTTPException(status_code=401, detail="Missing or invalid API key")
+
+
+
+app = FastAPI(
+    title="Mock CRM", 
+    description="A Mock Enterprise CRM for AI Integration practice.",
+    dependencies=[Depends(require_api_key)],
+)
 
 def require_customer(customer_id: str) -> Customer:
     """Return the customer, or raise a 404 if it doesn't exist."""
