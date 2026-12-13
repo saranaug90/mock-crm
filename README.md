@@ -11,7 +11,9 @@ A short walkthrough: Claude Desktop answering questions through the MCP
 server, asking for approval before a change, and the CRM refusing a change
 that breaks a business rule.
 
-VIDEO_LINK_HERE
+
+https://github.com/user-attachments/assets/3a12367c-4407-48b0-ae74-9b5b5977ccfd
+
 
 ## Why this exists
 
