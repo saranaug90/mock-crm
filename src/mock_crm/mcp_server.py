@@ -21,6 +21,7 @@ from mock_crm.agent.tools import (
     run_search_tickets,
     run_update_ticket,
 )
+from mock_crm.crm_auth import crm_headers
 
 # --- 1. Setup ---
 
@@ -47,7 +48,7 @@ UPDATE = ToolAnnotations(
 # --- 2. Talking to the CRM ---
 
 def crm_client() -> httpx.AsyncClient:
-    return httpx.AsyncClient(base_url=CRM_URL, timeout=5.0)
+    return httpx.AsyncClient(base_url=CRM_URL, timeout=5.0, headers=crm_headers())
 
 
 async def call_crm(

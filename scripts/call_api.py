@@ -4,6 +4,7 @@ import asyncio
 
 import httpx
 
+from mock_crm.crm_auth import crm_headers
 from mock_crm.models import Ticket
 
 BASE_URL = "http://127.0.0.1:8000"
@@ -19,7 +20,7 @@ async def fetch_ticket(client: httpx.AsyncClient, ticket_id: str) -> Ticket | No
 
 
 async def main() -> None:
-    async with httpx.AsyncClient(base_url=BASE_URL, timeout=5.0) as client:
+    async with httpx.AsyncClient(base_url=BASE_URL, timeout=5.0, headers=crm_headers()) as client:
         try:
             # response = await client.get("/health")
             # print(response.status_code, response.json())

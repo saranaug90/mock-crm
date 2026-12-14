@@ -29,10 +29,13 @@ async def run_mcp_agent(
     question: str, *, allow_writes: bool, approve: Callable[[str], bool] = ask_human
 ) -> str:
     """Answer one question with the MCP server's tools, asking before any change."""
+    env = {"CRM_API_KEY": os.environ.get("CRM_API_KEY","")}
+    if allow_writes:
+        env["CRM_ALLOW_WRITES"] = "1"
     params = StdioServerParameters(
         command=sys.executable,
         args=["-m", "mock_crm.mcp_server"],
-        env={"CRM_ALLOW_WRITES": "1"} if allow_writes else None,
+        env=env,
     )
     llm = AsyncAnthropic()
     async with Client(params) as mcp:
