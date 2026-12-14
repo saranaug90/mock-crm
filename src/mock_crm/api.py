@@ -2,7 +2,6 @@
 import os
 import secrets
 
-
 from fastapi import Depends, FastAPI, HTTPException, Security
 from fastapi.security import APIKeyHeader
 from pydantic import ValidationError
@@ -32,20 +31,27 @@ from mock_crm.services import (
 api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 
 
-def require_api_key(api_key: str | None = Security(api_key_header)) -> None:
-    """Reject the request unless it carries the CRM's API key."""
-    expected = os.environ.get("CRM_API_KEY")
-    if not expected:
+def caller_role(api_key: str | None = Security(api_key_header)) -> str:
+    """Who is calling: 'write' or 'read', by which key they sent. Rejects unknown keys."""
+    keys = {"write": os.environ.get("CRM_WRITE_KEY"), "read": os.environ.get("CRM_READ_KEY")}
+    configured = {role: key for role, key in keys.items() if key}
+    if not configured:
         raise HTTPException(status_code=503, detail="The CRM has no API key configured")
-    if api_key is None or not secrets.compare_digest(api_key, expected):
-        raise HTTPException(status_code=401, detail="Missing or invalid API key")
+    for role, key in configured.items():
+        if api_key is not None and secrets.compare_digest(api_key, key):
+            return role
+    raise HTTPException(status_code=401, detail="Missing or invalid API key")
 
+def require_write(role: str = Depends(caller_role)) -> None:
+    """Reject the request unless the caller's key may change data."""
+    if role != "write":
+        raise HTTPException(status_code=403, detail="This API key can only read")
 
 
 app = FastAPI(
     title="Mock CRM", 
     description="A Mock Enterprise CRM for AI Integration practice.",
-    dependencies=[Depends(require_api_key)],
+    dependencies=[Depends(caller_role)],
 )
 
 def require_customer(customer_id: str) -> Customer:
@@ -150,6 +156,7 @@ async def read_customer_total(customer_id: str) -> CustomerTotal:
     tags=["tickets"],
     status_code=201,
     responses={404: {"description": "No Customer with that ID"}},
+    dependencies=[Depends(require_write)],
 )
 async def open_ticket(new: TicketCreate) -> Ticket:
     """Open a new ticket for an existing customer. Server assigns the ticket ID; New ticket starts as open status with no assignee.
@@ -168,6 +175,7 @@ async def open_ticket(new: TicketCreate) -> Ticket:
         404: {"description": "No ticket with that ID"},
         422: {"description": "The update breaks a ticket rule"},
     },
+    dependencies=[Depends(require_write)],
 )
 async def change_ticket(ticket_id: str, changes: TicketUpdate) -> Ticket:
     """Apply a partial update to a ticket's status and/or assignee.

@@ -11,6 +11,8 @@ from mock_crm.models import Ticket
 
 client = TestClient(app, headers={"X-API-Key": "test-key"})
 
+reader = TestClient(app, headers={"X-API-Key": "read-key"})
+
 
 @pytest.fixture(autouse=True)
 def reset_tickets() -> Iterator[None]:
@@ -21,8 +23,9 @@ def reset_tickets() -> Iterator[None]:
 
 @pytest.fixture(autouse=True)
 def api_key(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Give the CRM a known API key for every test."""
-    monkeypatch.setenv("CRM_API_KEY", "test-key")
+    """Give the CRM a known write key and read key for every test."""
+    monkeypatch.setenv("CRM_WRITE_KEY", "test-key")
+    monkeypatch.setenv("CRM_READ_KEY", "read-key")
 
 def test_health() -> None:
     response = client.get("/health")
@@ -128,7 +131,19 @@ def test_request_with_wrong_key_is_rejected() -> None:
     assert response.status_code == 401
 
 def test_crm_without_configured_key_refuses_everyone(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("CRM_API_KEY")
+    monkeypatch.delenv("CRM_WRITE_KEY")
+    monkeypatch.delenv("CRM_READ_KEY")
     response = client.get("/tickets/T-1")                   # even with a key
     assert response.status_code == 503
+
+
+def test_read_key_can_read() -> None:
+    response = reader.get("/tickets/T-1")
+    assert response.status_code == 200
+
+
+def test_read_key_cannot_change_a_ticket() -> None:
+    response = reader.patch("/tickets/T-1", json={"assignee": "Ravi"})
+    assert response.status_code == 403
+    assert client.get("/tickets/T-1").json()["assignee"] is None    # nothing changed
   
