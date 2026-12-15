@@ -1,0 +1,11 @@
+.venv
+.env
+.git
+playground
+__pycache__
+*.pyc
+audit.jsonl
+.pytest_cache
+.ruff_cache
+.mypy_cache
+.vscode
