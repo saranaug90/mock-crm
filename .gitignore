@@ -22,3 +22,5 @@ playground/
 audit.jsonl
 
 .vscode/
+
+kong/kong.yml
