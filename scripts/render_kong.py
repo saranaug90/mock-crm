@@ -16,7 +16,9 @@ def main() -> None:
     for name in KEYS:
         value = os.environ.get(name)
         if not value:
-            raise SystemExit(f"{name} is not set in .env: refusing to write a gateway config without it")
+            raise SystemExit(
+                f"{name} is not set in .env: refusing to write a gateway config without it"
+            )
         text = text.replace("${" + name + "}", value)
     OUTPUT.write_text(text, encoding="utf-8")
     print(f"Wrote {OUTPUT} with {len(KEYS)} consumer keys")

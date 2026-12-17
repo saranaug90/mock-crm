@@ -129,7 +129,7 @@ def test_write_tool_hidden_when_writes_off() -> None:
 
 
 def test_write_tool_listed_when_writes_on() -> None:
-    tools = {t.name:t for t in asyncio.run(list_tools(WRITE_SERVER)).tools}
+    tools = {t.name: t for t in asyncio.run(list_tools(WRITE_SERVER)).tools}
     assert "update_ticket" in tools
     assert tools["update_ticket"].annotations.read_only_hint is False
     assert tools["update_ticket"].annotations.destructive_hint is True
@@ -146,13 +146,16 @@ def test_update_ticket_sends_only_the_change(fake_crm: FakeCRM) -> None:
     assert request.method == "PATCH"
     assert json.loads(request.content) == {"assignee": "Saranya"}
 
+
 def test_real_crm_client_sends_the_api_key(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("CRM_API_KEY", "test-key")
     client = mcp_server.crm_client()
     assert client.headers["X-API-Key"] == "test-key"
 
 
-def test_real_crm_client_sends_no_key_when_none_is_set(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_real_crm_client_sends_no_key_when_none_is_set(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.delenv("CRM_API_KEY", raising=False)
     client = mcp_server.crm_client()
     assert "X-API-Key" not in client.headers

@@ -20,7 +20,9 @@ async def fetch_ticket(client: httpx.AsyncClient, ticket_id: str) -> Ticket | No
 
 
 async def main() -> None:
-    async with httpx.AsyncClient(base_url=BASE_URL, timeout=5.0, headers=crm_headers()) as client:
+    async with httpx.AsyncClient(
+        base_url=BASE_URL, timeout=5.0, headers=crm_headers()
+    ) as client:
         try:
             # response = await client.get("/health")
             # print(response.status_code, response.json())

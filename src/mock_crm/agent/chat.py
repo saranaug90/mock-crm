@@ -18,7 +18,9 @@ async def chat(allow_writes: bool = True) -> None:
     load_dotenv()
     llm = AsyncAnthropic()
     messages: list[MessageParam] = []
-    async with httpx.AsyncClient(base_url=CRM_URL, timeout=5.0, headers=crm_headers()) as crm:
+    async with httpx.AsyncClient(
+        base_url=CRM_URL, timeout=5.0, headers=crm_headers()
+    ) as crm:
         while True:
             question = input("\nYou: ").strip()
             if question.lower() in {"", "quit", "exit"}:

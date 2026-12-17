@@ -30,7 +30,9 @@ async def main() -> None:
     ticket_with_triage = []  # To hold the triage details from llm and to ticket details from CRM
     ignored = []  # to hold the "other" requests, which can be ignored
 
-    async with httpx.AsyncClient(base_url=BASE_URL, timeout=5.0, headers=crm_headers()) as crm:
+    async with httpx.AsyncClient(
+        base_url=BASE_URL, timeout=5.0, headers=crm_headers()
+    ) as crm:
         try:
             (await crm.get("/health")).raise_for_status()
         except httpx.HTTPError as e:
