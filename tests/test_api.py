@@ -6,12 +6,15 @@ import pytest
 from fastapi.testclient import TestClient
 
 from mock_crm.api import app
+from mock_crm.crm_tokens import issue_token
 from mock_crm.data import TICKETS
 from mock_crm.models import Ticket
 
 client = TestClient(app, headers={"X-API-Key": "test-key"})
 
 reader = TestClient(app, headers={"X-API-Key": "read-key"})
+
+TOKEN_SECRET = "test-token-secret-0123456789-abcdef"
 
 
 @pytest.fixture(autouse=True)
@@ -21,11 +24,19 @@ def reset_tickets() -> Iterator[None]:
     yield
     TICKETS[:] = original
 
+
 @pytest.fixture(autouse=True)
 def api_key(monkeypatch: pytest.MonkeyPatch) -> None:
     """Give the CRM a known write key and read key for every test."""
     monkeypatch.setenv("CRM_WRITE_KEY", "test-key")
     monkeypatch.setenv("CRM_READ_KEY", "read-key")
+    monkeypatch.setenv("CRM_TOKEN_SECRET", TOKEN_SECRET)
+
+
+def bearer(scope: str, secret: str = TOKEN_SECRET, minutes: int = 5) -> dict[str, str]:
+    """An Authorization header with a freshly issued token."""
+    return {"Authorization": f"Bearer {issue_token('tester', scope, secret, minutes)}"}
+
 
 def test_health() -> None:
     response = client.get("/health")
@@ -122,18 +133,23 @@ def test_open_ticket_for_unknown_customer_returns_404() -> None:
     response = client.post("/tickets", json={"customer": "C-99", "priority": "1"})
     assert response.status_code == 404
 
+
 def test_request_witout_key_is_rejected() -> None:
-    response = TestClient(app).get("/tickets/T-1")          # a client with no key
+    response = TestClient(app).get("/tickets/T-1")  # a client with no key
     assert response.status_code == 401
+
 
 def test_request_with_wrong_key_is_rejected() -> None:
-    response = TestClient(app, headers={"X-API-KEY":"wrong"}).get("/tickets/T-1")
+    response = TestClient(app, headers={"X-API-KEY": "wrong"}).get("/tickets/T-1")
     assert response.status_code == 401
 
-def test_crm_without_configured_key_refuses_everyone(monkeypatch: pytest.MonkeyPatch) -> None:
+
+def test_crm_without_configured_key_refuses_everyone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.delenv("CRM_WRITE_KEY")
     monkeypatch.delenv("CRM_READ_KEY")
-    response = client.get("/tickets/T-1")                   # even with a key
+    response = client.get("/tickets/T-1")  # even with a key
     assert response.status_code == 503
 
 
@@ -145,5 +161,30 @@ def test_read_key_can_read() -> None:
 def test_read_key_cannot_change_a_ticket() -> None:
     response = reader.patch("/tickets/T-1", json={"assignee": "Ravi"})
     assert response.status_code == 403
-    assert client.get("/tickets/T-1").json()["assignee"] is None    # nothing changed
-  
+    assert client.get("/tickets/T-1").json()["assignee"] is None  # nothing changed
+
+
+def test_read_token_can_read():
+    response = TestClient(app).get("/tickets/T-1", headers=bearer("tickets:read"))
+    assert response.status_code == 200
+
+
+def test_read_token_cannot_patch():
+    response = TestClient(app).patch(
+        "/tickets/T-1", json={"assignee": "Ravi"}, headers=bearer("tickets:read")
+    )
+    assert response.status_code == 403
+
+
+def test_forged_token_is_rejected():
+    forged = bearer("tickets:write", secret="attacker-guess-0123456789-abcdefghij")
+    response = TestClient(app).get("/tickets/T-1", headers=forged)
+    assert response.status_code == 401
+
+
+def test_expired_token_is_rejected():
+    response = TestClient(app).get(
+        "/tickets/T-1", headers=bearer("tickets:read", minutes=-1)
+    )
+    assert response.status_code == 401
+    assert response.json()["detail"] == "Token has expired"

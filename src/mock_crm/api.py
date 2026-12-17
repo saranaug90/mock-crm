@@ -1,11 +1,13 @@
 """HTTP API for the Mock CRM."""
+
 import os
 import secrets
 
 from fastapi import Depends, FastAPI, HTTPException, Security
-from fastapi.security import APIKeyHeader
+from fastapi.security import APIKeyHeader, HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import ValidationError
 
+from mock_crm.crm_tokens import role_from_token
 from mock_crm.errors import format_errors
 from mock_crm.models import (
     Customer,
@@ -29,11 +31,20 @@ from mock_crm.services import (
 )
 
 api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
+bearer = HTTPBearer(auto_error=False)
 
 
-def caller_role(api_key: str | None = Security(api_key_header)) -> str:
-    """Who is calling: 'write' or 'read', by which key they sent. Rejects unknown keys."""
-    keys = {"write": os.environ.get("CRM_WRITE_KEY"), "read": os.environ.get("CRM_READ_KEY")}
+def caller_role(
+    api_key: str | None = Security(api_key_header),
+    token: HTTPAuthorizationCredentials | None = Security(bearer),
+) -> str:
+    """Who is calling: 'write' or 'read', from a bearer token or an API key. Rejects unknown ones."""
+    if token is not None:
+        return role_from_token(token.credentials)
+    keys = {
+        "write": os.environ.get("CRM_WRITE_KEY"),
+        "read": os.environ.get("CRM_READ_KEY"),
+    }
     configured = {role: key for role, key in keys.items() if key}
     if not configured:
         raise HTTPException(status_code=503, detail="The CRM has no API key configured")
@@ -42,17 +53,19 @@ def caller_role(api_key: str | None = Security(api_key_header)) -> str:
             return role
     raise HTTPException(status_code=401, detail="Missing or invalid API key")
 
+
 def require_write(role: str = Depends(caller_role)) -> None:
     """Reject the request unless the caller's key may change data."""
     if role != "write":
-        raise HTTPException(status_code=403, detail="This API key can only read")
+        raise HTTPException(status_code=403, detail="This caller can only read")
 
 
 app = FastAPI(
-    title="Mock CRM", 
+    title="Mock CRM",
     description="A Mock Enterprise CRM for AI Integration practice.",
     dependencies=[Depends(caller_role)],
 )
+
 
 def require_customer(customer_id: str) -> Customer:
     """Return the customer, or raise a 404 if it doesn't exist."""

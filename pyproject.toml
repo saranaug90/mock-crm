@@ -10,6 +10,7 @@ dependencies = [
     "httpx>=0.28.1",
     "mcp>=2.3,<3",
     "pydantic>=2.13.5",
+    "pyjwt>=2.15.1",
     "python-dotenv>=1.2.4",
 ]
 
@@ -30,3 +31,6 @@ dev = [
 [tool.pytest.ini_options]
 pythonpath = ["scripts"]
 testpaths = ["tests"]
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = ["fastapi.Depends", "fastapi.Security"]
