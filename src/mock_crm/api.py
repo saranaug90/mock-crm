@@ -1,5 +1,6 @@
 """HTTP API for the Mock CRM."""
 
+import logging
 import os
 import secrets
 
@@ -7,7 +8,7 @@ from fastapi import Depends, FastAPI, HTTPException, Security
 from fastapi.security import APIKeyHeader, HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import ValidationError
 
-from mock_crm.crm_tokens import role_from_token
+from mock_crm.crm_tokens import role_from_token, user_from_token
 from mock_crm.errors import format_errors
 from mock_crm.models import (
     Customer,
@@ -29,6 +30,9 @@ from mock_crm.services import (
     summarize_customer,
     update_ticket,
 )
+
+logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+logger = logging.getLogger(__name__)
 
 api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 bearer = HTTPBearer(auto_error=False)
@@ -58,6 +62,13 @@ def require_write(role: str = Depends(caller_role)) -> None:
     """Reject the request unless the caller's key may change data."""
     if role != "write":
         raise HTTPException(status_code=403, detail="This caller can only read")
+
+
+def caller_name(token: HTTPAuthorizationCredentials | None = Security(bearer)) -> str:
+    """Who to record in the audit log: the token's user, or 'api-key'."""
+    if token is not None:
+        return user_from_token(token.credentials)
+    return "api-key"
 
 
 app = FastAPI(
@@ -171,14 +182,16 @@ async def read_customer_total(customer_id: str) -> CustomerTotal:
     responses={404: {"description": "No Customer with that ID"}},
     dependencies=[Depends(require_write)],
 )
-async def open_ticket(new: TicketCreate) -> Ticket:
+async def open_ticket(new: TicketCreate, who: str = Depends(caller_name)) -> Ticket:
     """Open a new ticket for an existing customer. Server assigns the ticket ID; New ticket starts as open status with no assignee.
 
     Responds 404 if no such customer exists.
     """
 
     require_customer(new.customer)
-    return create_ticket(new)
+    ticket = create_ticket(new)
+    logger.info("Ticket %s opened by %s", ticket.id, who)
+    return ticket
 
 
 @app.patch(
@@ -190,7 +203,9 @@ async def open_ticket(new: TicketCreate) -> Ticket:
     },
     dependencies=[Depends(require_write)],
 )
-async def change_ticket(ticket_id: str, changes: TicketUpdate) -> Ticket:
+async def change_ticket(
+    ticket_id: str, changes: TicketUpdate, who: str = Depends(caller_name)
+) -> Ticket:
     """Apply a partial update to a ticket's status and/or assignee.
 
     Responds 404 if the ticket doesn't exist, and 422 if the change breaks
@@ -203,4 +218,10 @@ async def change_ticket(ticket_id: str, changes: TicketUpdate) -> Ticket:
     if updated is None:
         raise HTTPException(status_code=404, detail=f"Ticket {ticket_id} not found")
 
+    logger.info(
+        "Ticket %s updated by %s: %s",
+        ticket_id,
+        who,
+        changes.model_dump(exclude_unset=True),
+    )
     return updated

@@ -4,6 +4,9 @@ import os
 
 
 def crm_headers() -> dict[str, str]:
-    """The X-API-Key header, from CRM_API_KEY in this program's environment (empty if it isn't set)."""
+    """Headers for calling the CRM: the user's token if we have one, else the API key."""
+    token = os.environ.get("CRM_USER_TOKEN")
+    if token:
+        return {"Authorization": f"Bearer {token}"}
     key = os.environ.get("CRM_API_KEY")
-    return {"X-API-KEY": key} if key else {}
+    return {"X-API-Key": key} if key else {}

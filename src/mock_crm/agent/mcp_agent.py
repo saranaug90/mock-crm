@@ -34,7 +34,11 @@ async def run_mcp_agent(
     question: str, *, allow_writes: bool, approve: Callable[[str], bool] = ask_human
 ) -> str:
     """Answer one question with the MCP server's tools, asking before any change."""
-    env = {"CRM_API_KEY": os.environ.get("CRM_API_KEY", "")}
+    env = {
+        "CRM_API_KEY": os.environ.get("CRM_API_KEY", ""),
+        "CRM_USER_TOKEN": os.environ.get("CRM_USER_TOKEN", ""),
+        "CRM_URL": os.environ.get("CRM_URL", "http://127.0.0.1:8000"),
+    }
     if allow_writes:
         env["CRM_ALLOW_WRITES"] = "1"
     params = StdioServerParameters(

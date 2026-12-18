@@ -1,5 +1,6 @@
 """HTTP-level tests for the mock CRM API."""
 
+import logging
 from collections.abc import Iterator
 
 import pytest
@@ -188,3 +189,12 @@ def test_expired_token_is_rejected():
     )
     assert response.status_code == 401
     assert response.json()["detail"] == "Token has expired"
+
+
+def test_change_is_logged_with_the_user(caplog):
+    caplog.set_level(logging.INFO)
+    response = TestClient(app).patch(
+        "/tickets/T-1", json={"assignee": "Ravi"}, headers=bearer("tickets:write")
+    )
+    assert response.status_code == 200
+    assert "Ticket T-1 updated by tester" in caplog.text
