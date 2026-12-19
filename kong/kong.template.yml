@@ -17,6 +17,47 @@ services:
         config:
           minute: 5
           policy: local
+  - name: llm
+    url: http://localhost:32000
+    routes:
+      - name: llm-fast
+        paths:
+          - /llm/fast
+        plugins:
+          - name: ai-proxy
+            config:
+              route_type: llm/v1/chat
+              auth:
+                header_name: x-api-key
+                header_value: "${ANTHROPIC_API_KEY}"
+              model:
+                provider: anthropic
+                name: claude-haiku-5-5
+                options:
+                  anthropic_version: "2023-06-01"
+                  max_tokens: 300
+      - name: llm-smart
+        paths:
+          - /llm/smart
+        plugins:
+          - name: ai-proxy
+            config:
+              route_type: llm/v1/chat
+              auth:
+                header_name: x-api-key
+                header_value: "${ANTHROPIC_API_KEY}"
+              model:
+                provider: anthropic
+                name: claude-sonnet-5-5
+                options:
+                  anthropic_version: "2023-06-01"
+                  max_tokens: 300
+    plugins:
+      - name: key-auth
+        config:
+          key_names:
+            - X-API-Key
+          hide_credentials: true
 consumers:
   - username: reader
     keyauth_credentials:

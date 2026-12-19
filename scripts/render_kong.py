@@ -7,7 +7,7 @@ from dotenv import load_dotenv
 
 TEMPLATE = Path("kong/kong.template.yml")
 OUTPUT = Path("kong/kong.yml")
-KEYS = ["CRM_READ_KEY", "CRM_WRITE_KEY"]
+KEYS = ["CRM_READ_KEY", "CRM_WRITE_KEY", "ANTHROPIC_API_KEY"]
 
 
 def main() -> None:
@@ -21,7 +21,7 @@ def main() -> None:
             )
         text = text.replace("${" + name + "}", value)
     OUTPUT.write_text(text, encoding="utf-8")
-    print(f"Wrote {OUTPUT} with {len(KEYS)} consumer keys")
+    print(f"Wrote {OUTPUT} with {len(KEYS)} keys")
 
 
 if __name__ == "__main__":
