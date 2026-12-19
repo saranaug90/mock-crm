@@ -58,6 +58,12 @@ services:
           key_names:
             - X-API-Key
           hide_credentials: true
+      - name: ai-prompt-guard
+        config:
+          deny_patterns:
+            - '(?i).*ignore (all |any )?(previous|prior|earlier) instructions.*'
+            - '(?i).*(reveal|show|print|tell me).*(api[ _-]?key|password|secret).*'
+            - '.*\b\d{4}[ -]?\d{4}[ -]?\d{4}[ -]?\d{4}\b.*'
 consumers:
   - username: reader
     keyauth_credentials:
